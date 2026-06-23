@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MY SLOT - リール制御シミュレーター</title>
+
+<style>
+  :root{
+    --bg:#0a0e17; --panel:#121826; --line:#1f2937;
+    --gold:#f5c518; --gold-dim:#8a7012; --red:#e23b3b;
+    --cyan:#39d6e0; --text:#e8edf5; --mute:#7c8aa3;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:radial-gradient(900px 500px at 50% -10%, #15233f 0%, transparent 60%),var(--bg);
+    color:var(--text);font-family:"Segoe UI",system-ui,sans-serif;min-height:100vh;
+    display:flex;flex-direction:column;align-items:center;padding:24px 16px 60px;
+    -webkit-font-smoothing:antialiased;
+  }
+  .machine{width:100%;max-width:520px;border-radius:18px;padding:6px;transition:box-shadow .1s}
+  /* 外枠：告知点滅 */
+  .machine.flash{animation:frameFlash .28s infinite alternate}
+  @keyframes frameFlash{
+    from{box-shadow:0 0 0 2px rgba(226,59,59,.2),0 0 12px 2px rgba(226,59,59,.15)}
+    to{box-shadow:0 0 0 3px rgba(255,60,60,1),0 0 38px 10px rgba(255,40,40,.9),0 0 70px 20px rgba(255,80,80,.4)}
+  }
+  /* 外枠：ボーナス中の常時光 */
+  .machine.lit{box-shadow:0 0 0 3px rgba(245,197,24,.9),0 0 34px 8px rgba(245,197,24,.6),0 0 64px 18px rgba(245,160,24,.35);animation:litPulse 1.2s infinite alternate}
+  @keyframes litPulse{from{filter:brightness(1)}to{filter:brightness(1.12)}}
+  header.top{text-align:center;margin-bottom:14px}
+  .logo{
+    font-family:"Arial Black",sans-serif;font-weight:900;font-style:italic;
+    font-size:30px;letter-spacing:1px;
+    background:linear-gradient(180deg,#fff 0%,var(--gold) 55%,var(--gold-dim) 100%);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .sub{font-size:11px;color:var(--mute);letter-spacing:3px;margin-top:2px}
+  .gogo{
+    margin:12px auto 0;width:130px;height:46px;border-radius:8px;
+    border:1px solid var(--line);background:#0c111c;display:flex;align-items:center;justify-content:center;
+    font-family:"Arial Black",sans-serif;font-weight:900;font-style:italic;
+    font-size:20px;letter-spacing:1px;color:#1b2230;position:relative;overflow:hidden;
+  }
+  .gogo.on{
+    color:#fff;background:radial-gradient(circle at 50% 40%,#ff5a5a,#c41616);
+    box-shadow:0 0 24px 4px rgba(226,59,59,.7),inset 0 0 12px rgba(255,255,255,.4);
+    animation:flash .35s infinite alternate;
+  }
+  @keyframes flash{from{filter:brightness(1)}to{filter:brightness(1.35)}}
+
+  .reels{
+    margin-top:14px;background:linear-gradient(180deg,#1a2234,#0e1421);
+    border:1px solid var(--line);border-radius:14px;padding:14px;
+    display:grid;grid-template-columns:repeat(3,1fr);gap:10px;position:relative;
+  }
+  .paylines{position:absolute;inset:14px;pointer-events:none;z-index:6}
+  .pl{position:absolute;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,var(--red),transparent);opacity:.35}
+  .pl.top{top:40px}.pl.mid{top:120px}.pl.bot{top:200px}
+  .pl-diag{position:absolute;left:0;right:0;top:0;height:100%;opacity:.3}
+
+  .reel-wrap{position:relative;height:240px;overflow:hidden;border-radius:8px;background:#05080f;border:1px solid #222c40}
+  .reel-strip{position:absolute;left:0;right:0;top:0;display:flex;flex-direction:column;will-change:transform}
+  .cell{
+    height:80px;flex:0 0 80px;display:flex;align-items:center;justify-content:center;
+    font-size:34px;font-weight:800;border-bottom:1px solid rgba(255,255,255,.04);user-select:none;position:relative;
+  }
+  .cell[data-sym="7"]{font-size:51px}
+  .sym-7{color:var(--red);text-shadow:0 0 10px rgba(226,59,59,.6)}
+  .sym-BAR{color:var(--gold)}
+  .sym-bell{color:#ffd34d}
+  .sym-cherry{color:#ff5d8f}
+  .sym-tiger{color:#ff9a3c;font-size:30px}
+  .sym-pierrot{color:#ff7070;font-size:28px}
+  .sym-grape{color:#a98bff}
+  .cell.guide{box-shadow:inset 0 0 0 3px var(--gold);border-radius:6px;animation:guidePulse .6s infinite alternate}
+  @keyframes guidePulse{from{box-shadow:inset 0 0 0 3px rgba(245,197,24,.4)}to{box-shadow:inset 0 0 0 3px rgba(245,197,24,1),0 0 14px rgba(245,197,24,.6)}}
+  .cell.hit{animation:hitPulse .5s infinite alternate}
+  @keyframes hitPulse{from{background:rgba(245,197,24,.05)}to{background:rgba(245,197,24,.35)}}
+  .reel-wrap::before,.reel-wrap::after{content:"";position:absolute;left:0;right:0;height:60px;z-index:4;pointer-events:none}
+  .reel-wrap::before{top:0;background:linear-gradient(#05080f,transparent)}
+  .reel-wrap::after{bottom:0;background:linear-gradient(transparent,#05080f)}
+
+  .stopbtns{margin-top:12px;display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  .stopbtn{
+    padding:16px 0;border-radius:10px;border:1px solid #33405c;
+    background:linear-gradient(180deg,#243049,#161e30);color:var(--text);
+    font-weight:800;font-size:15px;letter-spacing:1px;cursor:pointer;transition:.08s;
+  }
+  .stopbtn .pos{display:block;font-size:10px;color:var(--mute);font-weight:600;margin-top:3px;letter-spacing:0}
+  .stopbtn:not(:disabled):hover{transform:translateY(-1px);border-color:var(--gold)}
+  .stopbtn:not(:disabled):active{transform:translateY(1px)}
+  .stopbtn:disabled{opacity:.35;cursor:not-allowed}
+  .stopbtn.spinning{border-color:var(--cyan);box-shadow:0 0 12px rgba(57,214,224,.25)}
+
+  .controls{margin-top:14px;display:flex;gap:10px;align-items:center}
+  .bet{min-width:84px;text-align:center;background:#05080f;border:1px solid var(--line);border-radius:10px;padding:8px}
+  .bet .n{font-family:"Courier New",monospace;font-size:22px;font-weight:700;color:var(--cyan)}
+  .bet .l{font-size:9px;color:var(--mute);letter-spacing:1px}
+  .lever{
+    flex:1;padding:18px 0;border-radius:12px;border:none;cursor:pointer;
+    font-weight:900;font-size:17px;letter-spacing:2px;color:#1a1206;
+    background:linear-gradient(180deg,#ffe27a,var(--gold) 60%,#caa10f);
+    box-shadow:0 4px 0 #8a7012,0 8px 18px rgba(0,0,0,.4);transition:.06s;
+  }
+  .lever:active{transform:translateY(3px);box-shadow:0 1px 0 #8a7012}
+  .lever:disabled{filter:grayscale(.6) brightness(.7);cursor:not-allowed;box-shadow:0 4px 0 #555}
+  .credit{min-width:96px;text-align:center;background:#05080f;border:1px solid var(--line);border-radius:10px;padding:8px}
+  .credit .n{font-family:"Courier New",monospace;font-size:24px;font-weight:700;color:var(--gold)}
+  .credit .l{font-size:9px;color:var(--mute);letter-spacing:1px}
+
+  .slip{margin-top:16px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+  .slip h3{font-size:12px;color:var(--mute);letter-spacing:2px;margin-bottom:10px;font-weight:700}
+  .slip-row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+  .slip-cell{background:#0a0f1b;border:1px solid var(--line);border-radius:8px;padding:8px;text-align:center}
+  .slip-cell .rl{font-size:9px;color:var(--mute);letter-spacing:1px}
+  .slip-cell .cm{font-size:24px;font-weight:800;color:var(--cyan);font-family:"Courier New",monospace;line-height:1.1}
+  .slip-cell .cm small{font-size:11px;color:var(--mute)}
+  .slip-cell.max .cm{color:var(--red)}
+  .msg{text-align:center;font-size:14px;font-weight:700;padding:8px;border-radius:8px;background:#0a0f1b;border:1px solid var(--line);min-height:38px;display:flex;align-items:center;justify-content:center;letter-spacing:1px}
+  .msg.win{color:var(--gold);border-color:var(--gold-dim)}
+  .msg.bonus{color:#1a1206;background:radial-gradient(circle,#ffe27a,var(--gold));border-color:var(--gold)}
+
+  .bonusbar{margin-top:10px;display:none;background:#0a0f1b;border:1px solid var(--gold-dim);border-radius:10px;padding:10px 14px;text-align:center}
+  .bonusbar.on{display:block}
+  .bonusbar .t{font-size:12px;color:var(--gold);letter-spacing:1px;font-weight:700}
+  .bonusbar .p{font-family:"Courier New",monospace;font-size:18px;color:var(--text);margin-top:2px}
+
+  .legend{margin-top:14px;font-size:11px;color:var(--mute);line-height:1.7;text-align:center}
+  .legend b{color:var(--text)}
+  .force{margin-top:12px;text-align:center}
+  .force label{font-size:10px;color:var(--mute);letter-spacing:1px;margin-right:6px}
+  .force select{background:#0a0f1b;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:12px}
+  .stats{margin-top:14px;font-size:11px;color:var(--mute);text-align:center;line-height:1.6}
+  .dbg{margin-top:10px;background:#0a0f1b;border:1px dashed var(--cyan);border-radius:10px;padding:10px 14px}
+  .dbg-row{display:flex;justify-content:space-between;align-items:center;padding:3px 0}
+  .dbg-l{font-size:10px;color:var(--mute);letter-spacing:2px}
+  .dbg-v{font-size:14px;font-weight:800;color:var(--cyan);font-family:"Courier New",monospace}
+  .dbg-v.bonus{color:var(--red)}
+</style>
+</head>
+
+<body>
+<div class="machine">
+  <header class="top">
+    <div class="logo">MY SLOT</div>
+    <div class="sub">REEL CONTROL SIM</div>
+    <div class="gogo" id="gogo">GO GO!</div>
+  </header>
+
+  <div class="reels">
+    <div class="paylines">
+      <div class="pl top"></div><div class="pl mid"></div><div class="pl bot"></div>
+      <svg class="pl-diag" viewBox="0 0 100 240" preserveAspectRatio="none">
+        <line x1="2" y1="40" x2="98" y2="200" stroke="#e23b3b" stroke-width="0.6"/>
+        <line x1="2" y1="200" x2="98" y2="40" stroke="#e23b3b" stroke-width="0.6"/>
+      </svg>
+    </div>
+    <div class="reel-wrap"><div class="reel-strip" id="strip0"></div></div>
+    <div class="reel-wrap"><div class="reel-strip" id="strip1"></div></div>
+    <div class="reel-wrap"><div class="reel-strip" id="strip2"></div></div>
+  </div>
+
+  <div class="stopbtns">
+    <button class="stopbtn" id="stop0" disabled>STOP<span class="pos" id="pos0">-</span></button>
+    <button class="stopbtn" id="stop1" disabled>STOP<span class="pos" id="pos1">-</span></button>
+    <button class="stopbtn" id="stop2" disabled>STOP<span class="pos" id="pos2">-</span></button>
+  </div>
+
+  <div class="controls">
+    <div class="credit"><div class="n" id="credit">460</div><div class="l">CREDIT</div></div>
+    <div class="bet"><div class="n" id="bet">3</div><div class="l">BET</div></div>
+    <button class="lever" id="lever">レバーON</button>
+  </div>
+
+  <div class="bonusbar" id="bonusbar">
+    <div class="t" id="bonusTitle">BIG BONUS</div>
+    <div class="p" id="bonusProg">獲得 0 / 266枚</div>
+  </div>
+
+  <div class="dbg" id="dbg">
+    <div class="dbg-row"><span class="dbg-l">確定役</span><span class="dbg-v" id="dbgRole">-</span></div>
+    <div class="dbg-row"><span class="dbg-l">揃う方向</span><span class="dbg-v" id="dbgDir">-</span></div>
+  </div>
+
+  <div class="slip">
+    <h3>すべりコマ数（押し位置 → 停止位置）</h3>
+    <div class="slip-row">
+      <div class="slip-cell" id="slip0"><div class="rl">左</div><div class="cm">-</div></div>
+      <div class="slip-cell" id="slip1"><div class="rl">中</div><div class="cm">-</div></div>
+      <div class="slip-cell" id="slip2"><div class="rl">右</div><div class="cm">-</div></div>
+    </div>
+    <div class="msg" id="msg">レバーを押してスタート</div>
+  </div>
+
+  <div class="force">
+    <label>内部当籤（デバッグ）</label>
+    <select id="force">
+      <option value="auto">通常抽籤</option>
+      <option value="BIG">BIG確定</option>
+      <option value="REG">REG確定</option>
+      <option value="grape">ぶどう</option>
+      <option value="bell">ベル</option>
+      <option value="pierrot">ピエロ</option>
+      <option value="cherry">チェリー</option>
+      <option value="replay">リプレイ(トラ)</option>
+      <option value="hazure">ハズレ</option>
+    </select>
+  </div>
+
+  <div class="legend">
+    9マス（縦3＋斜め2＝5ライン）で判定。<b>7は1.5倍</b>表示。リールは<b>下回転</b>。<br>
+    優先順：<b>リプレイ > 小役 > ボーナス</b>。ボーナス成立は持ち越し、内部成立中は7を金枠ガイド。
+  </div>
+
+  <div class="stats" id="stats"></div>
+</div>
+
+<script>
+const SYM={'7':{t:'7',c:'sym-7'},'B':{t:'BAR',c:'sym-BAR'},'T':{t:'🐯',c:'sym-tiger'},'G':{t:'🍇',c:'sym-grape'},'C':{t:'🍒',c:'sym-cherry'},'L':{t:'🔔',c:'sym-bell'},'P':{t:'🤡',c:'sym-pierrot'}};
+// index0=コマ21(最上段), index20=コマ1(最下段)
+const REELS=[
+  ['L','7','T','G','T','G','B','C','G','T','G','7','P','G','T','G','C','B','G','T','G'],
+  ['T','7','G','C','P','T','B','G','C','T','L','G','C','T','B','G','C','T','L','G','C'],
+  ['G','7','B','L','T','G','P','L','T','G','P','G','T','L','P','G','T','B','L','G','T']
+];
+const N=21, CELL_H=80;
+const ODDS={BIG:229.1,REG:229.1,bell:1024.0,pierrot:1024.0,grape:5.69,cherry:33.6,replay:7.3};
+
+function lottery(){
+  const f=document.getElementById('force').value;
+  if(f!=='auto'){
+    if(f==='BIG'){flag.kind='BIG';return null;}
+    if(f==='REG'){flag.kind='REG';return null;}
+    return f==='hazure'?null:f; // 小役/リプレイ強制
+  }
+  const hit=k=>Math.random()<1/ODDS[k];
+  // 系統1：小役+リプレイ（排他、いずれか1つ or なし）
+  const group = hit('grape')?'grape'
+              : hit('replay')?'replay'
+              : hit('cherry')?'cherry'
+              : hit('bell')?'bell'
+              : hit('pierrot')?'pierrot'
+              : null;
+  // 系統2：ボーナス（独立抽籤）。成立したらフラグ持ち越し。
+  const bonus = hit('BIG')?'BIG':hit('REG')?'REG':null;
+  if(bonus&&!flag.kind)flag.kind=bonus;
+  // 返すのは小役/リプレイのみ。ボーナスはflag.kindで保持し、制御側で優先。
+  return group;
+}
+
+let credit=460,bet=3;
+let spinning=[false,false,false];
+let offset=[0,0,0];
+let stopped=[null,null,null];
+let internalWin=null;
+let targetRow=1;     // ボーナス/小役を揃える窓の行（0上/1中/2下）
+let winDir='';       // 揃う方向の表示用
+let flag={kind:null};
+let notice=null;     // 今回の告知計画 {pre:bool, point:'lever'|'spin'|'stop1'|'stop2'|'stop3'|'after', fired:bool}
+let pekattaThisGame=false; // この成立中の告知が既に発生済みか
+let gameActive=false;
+let bonus=null;
+let freeGame=false; // リプレイ：次ゲームはメダル消費なし
+const speed=25.5; // 1.1秒で約1周（21コマ×80px=1680px ÷ 約66フレーム）
+let gamesPlayed=0,bigCount=0,regCount=0;
+
+const stripEls=[0,1,2].map(i=>document.getElementById('strip'+i));
+const slipEls=[0,1,2].map(i=>document.getElementById('slip'+i));
+const posEls=[0,1,2].map(i=>document.getElementById('pos'+i));
+const stopBtns=[0,1,2].map(i=>document.getElementById('stop'+i));
+const lever=document.getElementById('lever');
+const msgEl=document.getElementById('msg');
+const gogo=document.getElementById('gogo');
+const machine=document.querySelector('.machine');
+const creditEl=document.getElementById('credit');
+const betEl=document.getElementById('bet');
+const bonusbar=document.getElementById('bonusbar');
+const bonusTitle=document.getElementById('bonusTitle');
+const bonusProg=document.getElementById('bonusProg');
+const statsEl=document.getElementById('stats');
+
+function buildStrip(r){
+  const el=stripEls[r];el.innerHTML='';
+  const seq=[];
+  for(let k=-2;k<N+3;k++)seq.push(((k%N)+N)%N);
+  seq.forEach(idx=>{
+    const s=REELS[r][idx];
+    const d=document.createElement('div');
+    d.className='cell '+SYM[s].c;d.dataset.sym=s;d.dataset.idx=idx;d.textContent=SYM[s].t;
+    el.appendChild(d);
+  });
+}
+[0,1,2].forEach(buildStrip);
+
+function setGuide(sym){
+  document.querySelectorAll('.cell.guide').forEach(c=>c.classList.remove('guide'));
+  if(!sym)return;
+  document.querySelectorAll('.cell[data-sym="'+sym+'"]').forEach(c=>c.classList.add('guide'));
+}
+function clearHit(){document.querySelectorAll('.cell.hit').forEach(c=>c.classList.remove('hit'));}
+
+function topForCenter(p){return -((p+2-1)*CELL_H);}
+function renderStatic(){
+  for(let r=0;r<3;r++){
+    const p=stopped[r]!==null?stopped[r]:0;
+    stripEls[r].style.transition='none';
+    stripEls[r].style.transform='translateY('+topForCenter(p)+'px)';
+  }
+}
+renderStatic();
+
+// 下回転
+let spinRaf=null;
+function spin(r){
+  spinning[r]=true;
+  if(spinRaf===null) startSpinLoop();
+}
+function startSpinLoop(){
+  function frame(){
+    let any=false;
+    for(let r=0;r<3;r++){
+      if(!spinning[r])continue;
+      any=true;
+      offset[r]=(offset[r]-speed+N*CELL_H)%(N*CELL_H);
+      stripEls[r].style.transition='none';
+      stripEls[r].style.transform='translateY('+(-(offset[r])-CELL_H)+'px)';
+    }
+    if(any){spinRaf=requestAnimationFrame(frame);}
+    else{spinRaf=null;}
+  }
+  spinRaf=requestAnimationFrame(frame);
+}
+function currentCenterIndex(r){
+  const idx=Math.round(offset[r]/CELL_H)%N;
+  return ((idx%N)+N)%N;
+}
+
+// 中段基準：押し位置から先(上方向)へ0〜4コマで sym を探して引き込む
+function pullSym(r,pressIdx,sym){
+  for(let s=0;s<=4;s++){
+    const idx=(pressIdx+s)%N;
+    if(REELS[r][idx]===sym) return {idx,slip:s};
+  }
+  return null;
+}
+// 停止index c の窓 row(0上/1中/2下) に表示される図柄
+function symAtRow(r,c,row){
+  if(row===0) return REELS[r][((c-1)%N+N)%N];
+  if(row===1) return REELS[r][c];
+  return REELS[r][(c+1)%N];
+}
+// 図柄sym を 指定row に乗せられる停止位置を 0〜4コマで探す
+function pullToRow(r,pressIdx,sym,row){
+  for(let s=0;s<=4;s++){
+    const c=(pressIdx+s)%N;
+    if(symAtRow(r,c,row)===sym) return {idx:c,slip:s};
+  }
+  return null;
+}
+// 全ライン（横3＋斜め2）：各リールが取る row
+const PAYLINES=[[0,0,0],[1,1,1],[2,2,2],[0,1,2],[2,1,0]];
+
+// sym揃いについて、まだ生存しているラインを返す
+// （すでに止まったリールすべてで、そのライン上に sym が乗っているライン）
+function liveLines(sym){
+  return PAYLINES.filter(ln=>{
+    for(let i=0;i<3;i++){
+      if(stopped[i]===null||stopped[i]===undefined) continue; // 未停止は不問
+      if(symAtRow(i,stopped[i],ln[i])!==sym) return false;
+    }
+    return true;
+  });
+}
+// 対象図柄を、生存ラインのどれかに乗せて止める（最小すべりを選ぶ）。乗せられなければnull
+function pullOnLine(r,pressIdx,sym){
+  const lines=liveLines(sym);
+  let best=null;
+  for(const ln of lines){
+    const p=pullToRow(r,pressIdx,sym,ln[r]);
+    if(p && (best===null||p.slip<best.slip)) best=p;
+  }
+  return best;
+}
+
+// ボーナスのコンビネーション（各リールが揃えるべき図柄）
+function bonusCombo(){
+  return flag.kind==='REG' ? ['7','7','B'] : ['7','7','7'];
+}
+// ボーナス：コンビネーションが生存しているラインを返す
+function liveBonusLines(){
+  const combo=bonusCombo();
+  return PAYLINES.filter(ln=>{
+    for(let i=0;i<3;i++){
+      if(stopped[i]===null||stopped[i]===undefined) continue;
+      if(symAtRow(i,stopped[i],ln[i])!==combo[i]) return false;
+    }
+    return true;
+  });
+}
+// ボーナス：生存ライン上に自リールの図柄を乗せる（最小すべり）
+function pullBonusOnLine(r,pressIdx){
+  const combo=bonusCombo();
+  let best=null;
+  for(const ln of liveBonusLines()){
+    const p=pullToRow(r,pressIdx,combo[r],ln[r]);
+    if(p && (best===null||p.slip<best.slip)) best=p;
+  }
+  return best;
+}
+
+// リールrをcで止めると、BIG(777)かREG(77BAR)が成立してしまうか（蹴飛ばし時の安全判定）
+function bonusMisfire(r,c){
+  const tmp=[]; for(let i=0;i<3;i++)tmp[i]=stopped[i];
+  tmp[r]=c;
+  const grids=[];
+  for(let i=0;i<3;i++){
+    if(tmp[i]===null||tmp[i]===undefined){grids[i]=null;continue;}
+    grids[i]=[symAtRow(i,tmp[i],0),symAtRow(i,tmp[i],1),symAtRow(i,tmp[i],2)];
+  }
+  for(const ln of PAYLINES){
+    let s=[],ok=true;
+    for(let i=0;i<3;i++){if(grids[i]===null){ok=false;break;}s.push(grids[i][ln[i]]);}
+    if(!ok)continue;
+    if(s[0]==='7'&&s[1]==='7'&&(s[2]==='7'||s[2]==='B')) return true; // 777 or 77BAR
+  }
+  return false;
+}
+
+function decideStop(r,pressIdx){
+  // ボーナス成立中：コンビネーション(BIG=777/REG=77BAR)を生存ライン上に引き込む
+  if(flag.kind){
+    const pb=pullBonusOnLine(r,pressIdx);
+    if(pb) return {idx:pb.idx,slip:pb.slip,pulled:'bonus'};
+    // 引き込めない → 小役を取りこぼさず拾う
+    if(internalWin){
+      const want=koyakuSymbol(r);
+      if(want){
+        const pk=pullOnLine(r,pressIdx,want) || pullSym(r,pressIdx,want);
+        if(pk) return {idx:pk.idx,slip:pk.slip,pulled:'koyaku'};
+      }
+    }
+    // どちらも無理 → ボーナス図柄(7・BAR)を窓に入れず、誤ったボーナスも作らないよう蹴る
+    for(let s=0;s<=4;s++){
+      const idx=(pressIdx+s)%N;
+      if(!bonusMisfire(r,idx)) return {idx,slip:s,pulled:'none'};
+    }
+    return {idx:pressIdx,slip:0,pulled:'none'};
+  }
+  // 通常時：小役/リプレイを生存ライン上に引き込み（横・斜めどちらでも）
+  const want = internalWin ? koyakuSymbol(r) : null;
+  if(want){
+    // チェリーは左のみ（ライン概念なし、左窓に入ればOK）
+    if(internalWin==='cherry'){
+      const pk=pullSym(r,pressIdx,want);
+      if(pk) return {idx:pk.idx,slip:pk.slip};
+    }else{
+      const pk=pullOnLine(r,pressIdx,want);
+      if(pk) return {idx:pk.idx,slip:pk.slip};
+      // 生存ラインに乗らない＝取りこぼし。なるべく窓内には入れて惜しい形に
+      const any=pullSym(r,pressIdx,want);
+      if(any) return {idx:any.idx,slip:any.slip};
+    }
+  }
+  // 引き込み対象なし → ハズレ時のこぼし制御
+  const sp=spoilStop(r,pressIdx);
+  if(sp) return sp;
+  return{idx:pressIdx,slip:0};
+}
+
+// ハズレ時：小役・チェリーが揃わない停止位置を0〜4コマで探す
+function spoilStop(r,pressIdx){
+  for(let s=0;s<=4;s++){
+    const c=(pressIdx+s)%N;
+    if(!wouldComplete(r,c)) return {idx:c,slip:s};
+  }
+  return {idx:pressIdx,slip:0}; // 全部ダメなら素直に止める
+}
+// リールrをindex cで止めたとき、何か入賞が成立してしまうか判定
+function wouldComplete(r,c){
+  const up=((c-1)%N+N)%N, dn=(c+1)%N;
+  const win=[REELS[r][up],REELS[r][c],REELS[r][dn]]; // [上,中,下]
+  // 左リール：チェリーが窓内にあると入賞 → 避ける
+  if(r===0 && win.includes('C')) return true;
+  // 既に止まったリールと合わせて、横3ライン・斜め2ラインで揃い目が完成するか
+  const tmp=[]; for(let i=0;i<3;i++)tmp[i]=stopped[i];
+  tmp[r]=c;
+  // まだ止まってないリールは無視（=判定は止まったリールが2つ以上ある時のみ意味を持つ）
+  const grids=[];
+  for(let i=0;i<3;i++){
+    if(tmp[i]===null||tmp[i]===undefined){grids[i]=null;continue;}
+    const u=((tmp[i]-1)%N+N)%N, d=(tmp[i]+1)%N;
+    grids[i]=[REELS[i][u],REELS[i][tmp[i]],REELS[i][d]];
+  }
+  const LINES2=[[0,0,0],[1,1,1],[2,2,2],[0,1,2],[2,1,0]]; // 各リールのrow
+  for(const ln of LINES2){
+    const syms=[];
+    let complete=true;
+    for(let i=0;i<3;i++){
+      if(grids[i]===null){complete=false;break;}
+      syms.push(grids[i][ln[i]]);
+    }
+    if(!complete) continue;
+    // 小役の揃い（ぶどう/ベル/ピエロ）が成立してしまうか
+    if(syms.every(x=>x==='G')||syms.every(x=>x==='L')||syms.every(x=>x==='P')||syms.every(x=>x==='T')) return true;
+    // ボーナス図柄の誤揃いも防ぐ（BIG=777, REG=77BAR）
+    if(syms[0]==='7'&&syms[1]==='7'&&syms[2]==='7') return true;
+    if(syms[0]==='7'&&syms[1]==='7'&&syms[2]==='B') return true;
+  }
+  return false;
+}
+// 成立中ボーナスの各リール狙い図柄（BIG=777, REG=77BAR）
+function bonusSymbol(r){
+  if(flag.kind==='REG') return r===2?'B':'7';
+  return '7';
+}
+// その回の小役/リプレイの各リール狙い図柄
+function koyakuSymbol(r){
+  switch(internalWin){
+    case 'grape':return 'G';
+    case 'bell':return 'L';
+    case 'pierrot':return 'P';
+    case 'replay':return 'T';
+    case 'cherry':return r===0?'C':null;
+    default:return null;
+  }
+}
+function targetSymbols(r){
+  switch(internalWin){
+    case 'BIG':return new Set(['7']);
+    case 'REG':return r===2?new Set(['B']):new Set(['7']);
+    case 'grape':return new Set(['G']);
+    case 'bell':return new Set(['L']);
+    case 'pierrot':return new Set(['P']);
+    case 'cherry':return r===0?new Set(['C']):null;
+    case 'replay':return new Set(['T']);
+    default:return null;
+  }
+}
+function avoidSymbols(r){
+  const s=new Set();
+  if(internalWin!=='BIG'&&internalWin!=='REG')s.add('7');
+  if(!(internalWin==='REG'&&r===2))s.add('B');
+  if(internalWin!=='grape')s.add('G');
+  if(internalWin!=='bell')s.add('L');
+  if(internalWin!=='pierrot')s.add('P');
+  if(internalWin!=='replay')s.add('T');
+  return s;
+}
+
+function grid(){
+  const g=[];
+  for(let r=0;r<3;r++){
+    const c=stopped[r];
+    const up=((c-1)%N+N)%N,dn=(c+1)%N;
+    g.push([REELS[r][up],REELS[r][c],REELS[r][dn]]);
+  }
+  return g;
+}
+const LINES=[
+  [[0,0],[1,0],[2,0]],
+  [[0,1],[1,1],[2,1]],
+  [[0,2],[1,2],[2,2]],
+  [[0,0],[1,1],[2,2]],
+  [[0,2],[1,1],[2,0]]
+];
+
+lever.addEventListener('click',()=>{
+  if(gameActive)return;
+  if(freeGame){
+    // リプレイ：メダルを使わず自動投入で回す
+    freeGame=false;
+    msgEl.className='msg';
+    startGame();
+    return;
+  }
+  if(credit<bet){msgEl.textContent='メダル不足';return;}
+  credit-=bet;creditEl.textContent=credit;
+  startGame();
+});
+
+function updateDebug(){
+  const roleEl=document.getElementById('dbgRole');
+  const dirEl=document.getElementById('dbgDir');
+  const names={grape:'ぶどう',bell:'ベル',pierrot:'ピエロ',cherry:'チェリー',replay:'リプレイ(トラ)'};
+  let role='', dir='', bonusCls=false;
+  if(flag.kind){
+    role=flag.kind+'(成立中)';
+    if(internalWin) role+=' ＋ '+names[internalWin];
+    bonusCls=true;
+    dir='横／斜め（停止で確定）・7優先';
+  }else if(bonus){
+    role='ボーナス中：'+names[internalWin];
+    dir='横／斜め（停止で確定）';
+  }else if(internalWin){
+    role=names[internalWin];
+    dir = internalWin==='cherry' ? '左リール（チェリー狙い）'
+        : '横／斜め（停止で確定）';
+  }else{
+    role='ハズレ'; dir='-';
+  }
+  roleEl.textContent=role;
+  roleEl.className='dbg-v'+(bonusCls?' bonus':'');
+  dirEl.textContent=dir;
+}
+function rowName(r){return r===0?'上段':r===1?'中段':'下段';}
+
+// ===== 告知（ペカリ）=====
+function pekaOn(){
+  if(pekattaThisGame)return;
+  pekattaThisGame=true;
+  setGuide('7'); // 狙う目印は常に7（BARは光らせない）
+  gogo.classList.add('on');
+  machine.classList.add('flash');
+}
+function pekaOff(){
+  setGuide(null);
+  gogo.classList.remove('on');
+  machine.classList.remove('flash');
+}
+// 告知計画を立てる（新規成立時に1度）
+function planNotice(){
+  const pre=Math.random()<0.25; // 先告知25%
+  let point;
+  if(pre){
+    const opts=['lever','spin','stop1','stop2','stop3'];
+    point=opts[Math.floor(Math.random()*opts.length)];
+  }else point='after';
+  notice={pre,point};
+}
+
+// 停止状況から、狙い役の生存ラインの方向（横/斜め）を表示
+function updateDir(){
+  const dirEl=document.getElementById('dbgDir');
+  if(!dirEl)return;
+  if(internalWin==='cherry'){dirEl.textContent='左リール（チェリー）';return;}
+  const watch = flag.kind ? '7' : (internalWin?koyakuSymbol(0):null);
+  if(!watch){
+    dirEl.textContent = stopped.every(p=>p!==null)?'-':'こぼし中…';
+    return;
+  }
+  const lines=liveLines(watch);
+  if(lines.length===0){dirEl.textContent='テンパイ崩れ（不成立）';return;}
+  const dirs=lines.map(ln=>{
+    if(ln[0]===ln[1]&&ln[1]===ln[2]) return rowName(ln[0])+'横';
+    return ln[0]<ln[2]?'右下がり斜め':'右上がり斜め';
+  });
+  dirEl.textContent=dirs.join(' / ')+'（生存'+lines.length+'）';
+}
+
+function startGame(){
+  gameActive=true;lever.disabled=true;
+  betEl.textContent=bet;betEl.style.color='';
+  msgEl.className='msg';msgEl.textContent='回転中… STOPで止める';
+  clearHit();
+  // 既にペカっていれば維持。光っていなければ次の告知に備える
+  if(!pekattaThisGame){ pekaOff(); }
+  slipEls.forEach(e=>{e.querySelector('.cm').innerHTML='-';e.classList.remove('max')});
+  stopped=[null,null,null];
+  if(bonus){
+    internalWin='grape';
+    targetRow=0;
+  }else{
+    internalWin=lottery();
+    // ボーナス成立中でまだ光っていなければ告知計画を立てる（既に光ってたら維持）
+    if(flag.kind && !pekattaThisGame && !notice){ planNotice(); }
+    else if(!flag.kind){ notice=null; }
+    targetRow = flag.kind ? 1 : 0;
+  }
+  updateDebug();
+  // 告知：レバーON時（未点灯かつ計画がレバー）
+  if(flag.kind && !pekattaThisGame && notice && notice.pre && notice.point==='lever') pekaOn();
+  for(let r=0;r<3;r++){
+    offset[r]=Math.random()*N*CELL_H;
+    spin(r);
+    stopBtns[r].disabled=false;stopBtns[r].classList.add('spinning');
+    posEls[r].textContent='';
+  }
+  // 告知：リール回転時（レバーONの少し後）
+  if(flag.kind && notice && notice.pre && notice.point==='spin') setTimeout(pekaOn,180);
+}
+
+stopBtns.forEach((btn,r)=>{
+  btn.addEventListener('click',()=>{
+    if(!spinning[r])return;
+    spinning[r]=false;
+    btn.disabled=true;btn.classList.remove('spinning');
+    const pressIdx=currentCenterIndex(r);
+    posEls[r].textContent='押:'+(21-pressIdx)+'番';
+    const res=decideStop(r,pressIdx);
+    stopped[r]=res.idx;
+    const cm=slipEls[r].querySelector('.cm');
+    cm.innerHTML=res.slip+'<small>コマ</small>';
+    if(res.slip>=4)slipEls[r].classList.add('max');
+    stripEls[r].style.transition='transform .18s cubic-bezier(.2,.8,.3,1)';
+    stripEls[r].style.transform='translateY('+topForCenter(res.idx)+'px)';
+    updateDir();
+    // 告知：第N停止時
+    const stoppedCount=stopped.filter(p=>p!==null).length;
+    if(flag.kind && notice && notice.pre){
+      if(notice.point==='stop1'&&stoppedCount===1) pekaOn();
+      if(notice.point==='stop2'&&stoppedCount===2) pekaOn();
+      if(notice.point==='stop3'&&stoppedCount===3) pekaOn();
+    }
+    if(stopped.every(p=>p!==null))setTimeout(judge,220);
+  });
+});
+
+function judge(){
+  const g=grid();
+  const won=[];
+  for(const line of LINES){
+    const syms=line.map(p=>g[p[0]][p[1]]);
+    if(syms.every(s=>s==='7'))won.push({role:'BIG',line});
+    else if(syms[0]==='7'&&syms[1]==='7'&&syms[2]==='B')won.push({role:'REG',line});
+    else if(syms.every(s=>s==='G'))won.push({role:'grape',line});
+    else if(syms.every(s=>s==='L'))won.push({role:'bell',line});
+    else if(syms.every(s=>s==='P'))won.push({role:'pierrot',line});
+  }
+  let cherry=null;
+  if(g[0].includes('C')){cherry={corner:(g[0][0]==='C'||g[0][2]==='C')};}
+
+  let pay=0,label='',cls='msg';
+  const has=role=>won.find(w=>w.role===role);
+  const cnt=role=>won.filter(w=>w.role===role).length;
+
+  if(has('BIG')){label='🎉 BIG 成立！777';cls='msg bonus';startBonus('BIG');}
+  else if(has('REG')){label='✦ REG 成立！77BAR';cls='msg bonus';startBonus('REG');}
+  else{
+    const gl=cnt('grape'),bl=cnt('bell'),pl=cnt('pierrot');
+    if(gl){pay+=(bet===2?14:8)*gl;label='ぶどう';cls='msg win';}
+    if(bl){pay+=14*bl;label=(label?label+'＋':'')+'ベル';cls='msg win';}
+    if(pl){pay+=10*pl;label=(label?label+'＋':'')+'ピエロ';cls='msg win';}
+    if(cherry){const cp=(bet===2&&cherry.corner)?7:1;pay+=cp;label=(label?label+'＋':'')+'チェリー';cls='msg win';}
+    if(internalWin==='replay'){label='リプレイ（再遊技）次G無料';cls='msg win';freeGame=true;}
+    if(!label)label='ハズレ';
+  }
+  if(pay>0){credit+=pay;label+=' '+pay+'枚';}
+  creditEl.textContent=credit;
+  highlightWins(won);
+  // ボーナス中：獲得枚数を積算、規定超で終了（当選G自体は除外）
+  if(bonus&&!has('BIG')&&!has('REG')){
+    bonus.gained+=pay;
+    updateBonusBar();
+    if(bonus.gained>=bonus.limit){
+      cls='msg bonus';
+      label=bonus.kind+' 終了！ 獲得'+bonus.gained+'枚';
+      bonus=null;bet=3;betEl.textContent=3;
+      bonusbar.classList.remove('on');
+      machine.classList.remove('lit'); // 外枠の常時点灯を消す
+    }
+  }
+  msgEl.className=cls;msgEl.textContent=label;
+  if(freeGame){betEl.textContent='REP';betEl.style.color='#39d6e0';}
+  // 告知：後告知（全停止1秒後）。未点灯なら1秒後にペカる
+  if(flag.kind&&!has('BIG')&&!has('REG')){
+    if(!pekattaThisGame && notice && !notice.pre){
+      setTimeout(pekaOn,1000);
+    }
+    // 既に点灯済みなら維持（pekaOnで光り続けている）。表示は告知済みのみ成立中を出す
+    if(pekattaThisGame){ label+=' / 内部成立中'; msgEl.textContent=label; }
+  }
+  gamesPlayed++;updateStats();
+  gameActive=false;lever.disabled=false;
+}
+
+function highlightWins(won){
+  won.forEach(w=>{
+    w.line.forEach(p=>{
+      const r=p[0],row=p[1];
+      const center=stopped[r];
+      const target=((center+(row-1))%N+N)%N;
+      stripEls[r].querySelectorAll('.cell').forEach(c=>{if(+c.dataset.idx===target)c.classList.add('hit');});
+    });
+  });
+}
+
+// ボーナス自動消化
+function startBonus(kind){
+  bonus={kind,gained:0,limit:kind==='BIG'?266:98};
+  flag.kind=null;notice=null;pekattaThisGame=false;
+  pekaOff(); // 告知点滅を消す
+  machine.classList.remove('flash');
+  machine.classList.add('lit'); // 外枠を常時点灯
+  bet=2;betEl.textContent=2;
+  bonusbar.classList.add('on');
+  bonusTitle.textContent=kind==='BIG'?'BIG BONUS':'REG BONUS';
+  if(kind==='BIG')bigCount++;else regCount++;
+  updateBonusBar();
+}
+function updateBonusBar(){bonusProg.textContent='獲得 '+bonus.gained+' / '+bonus.limit+'枚';}
+function updateStats(){
+  const bigR=bigCount?(gamesPlayed/bigCount).toFixed(1):'-';
+  const regR=regCount?(gamesPlayed/regCount).toFixed(1):'-';
+  statsEl.textContent='総ゲーム '+gamesPlayed+'　BIG '+bigCount+'回(1/'+bigR+')　REG '+regCount+'回(1/'+regR+')';
+}
+updateStats();
+</script>
+</body>
+</html>
