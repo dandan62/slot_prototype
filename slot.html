@@ -262,7 +262,14 @@ let pekattaThisGame=false; // この成立中の告知が既に発生済みか
 let gameActive=false;
 let bonus=null;
 let freeGame=false; // リプレイ：次ゲームはメダル消費なし
-const speed=25.5; // 1.1秒で約1周（21コマ×80px=1680px ÷ 約66フレーム）
+// 時間基準の回転。停止は同じ方向へ等速で進み、全リールの完了後に判定する。
+const REVOLUTION_MS=1100;
+const REEL_PX=N*CELL_H;
+const SPEED_PX_MS=REEL_PX/REVOLUTION_MS;
+const stopping=[null,null,null];
+let stopFinished=[false,false,false];
+const lastSpinTime=[0,0,0];
+const wrapOffset=p=>((p%REEL_PX)+REEL_PX)%REEL_PX;
 let gamesPlayed=0,bigCount=0,regCount=0;
 
 const stripEls=[0,1,2].map(i=>document.getElementById('strip'+i));
@@ -310,36 +317,61 @@ function renderStatic(){
 }
 renderStatic();
 
-// 下回転
+// 下回転：座標を減らす方向。境界は毎フレーム循環させ、逆走を防ぐ。
 let spinRaf=null;
+function drawOffset(r){
+  stripEls[r].style.transition='none';
+  stripEls[r].style.transform='translateY('+(-offset[r]-CELL_H)+'px)';
+}
+function advanceSpin(r,now){
+  offset[r]=wrapOffset(offset[r]-SPEED_PX_MS*(now-lastSpinTime[r]));
+  lastSpinTime[r]=now;
+}
 function spin(r){
   spinning[r]=true;
+  lastSpinTime[r]=performance.now();
+  drawOffset(r);
   if(spinRaf===null) startSpinLoop();
 }
 function startSpinLoop(){
-  function frame(){
-    let any=false;
+  function frame(now){
+    spinRaf=null;
     for(let r=0;r<3;r++){
-      if(!spinning[r])continue;
-      any=true;
-      offset[r]=(offset[r]-speed+N*CELL_H)%(N*CELL_H);
-      stripEls[r].style.transition='none';
-      stripEls[r].style.transform='translateY('+(-(offset[r])-CELL_H)+'px)';
+      if(spinning[r]){
+        advanceSpin(r,now);
+        drawOffset(r);
+      }else if(stopping[r]){
+        const motion=stopping[r];
+        const t=motion.duration===0?1:Math.min(1,Math.max(0,(now-motion.start)/motion.duration));
+        // 通常回転と同じ速度で進み、確定位置で即停止。
+        offset[r]=wrapOffset(motion.from-motion.distance*t);
+        if(t===1){
+          offset[r]=stopped[r]*CELL_H; // フレーム落ちしても確定位置へ正確に着地
+          stopping[r]=null;
+          stopFinished[r]=true;
+        }
+        drawOffset(r);
+      }
     }
-    if(any){spinRaf=requestAnimationFrame(frame);}
-    else{spinRaf=null;}
+    if(gameActive && stopFinished.every(Boolean)) judge();
+    if(spinning.some(Boolean)||stopping.some(Boolean)) spinRaf=requestAnimationFrame(frame);
   }
   spinRaf=requestAnimationFrame(frame);
 }
 function currentCenterIndex(r){
-  const idx=Math.round(offset[r]/CELL_H)%N;
-  return ((idx%N)+N)%N;
+  // 回転方向に次に到達するコマ。端数も停止距離に含める。
+  return Math.floor(offset[r]/CELL_H)%N;
+}
+function beginStop(r,stopIndex,now){
+  const distance=wrapOffset(offset[r]-stopIndex*CELL_H);
+  stopping[r]={from:offset[r],distance,start:now,duration:distance/SPEED_PX_MS};
+  if(spinRaf===null) startSpinLoop();
 }
 
-// 中段基準：押し位置から先(上方向)へ0〜4コマで sym を探して引き込む
+// 中段基準：押し位置から回転方向へ0〜4コマで sym を探して引き込む
 function pullSym(r,pressIdx,sym){
   for(let s=0;s<=4;s++){
-    const idx=(pressIdx+s)%N;
+    const idx=(pressIdx-s+N)%N;
     if(REELS[r][idx]===sym) return {idx,slip:s};
   }
   return null;
@@ -353,7 +385,7 @@ function symAtRow(r,c,row){
 // 図柄sym を 指定row に乗せられる停止位置を 0〜4コマで探す
 function pullToRow(r,pressIdx,sym,row){
   for(let s=0;s<=4;s++){
-    const c=(pressIdx+s)%N;
+    const c=(pressIdx-s+N)%N;
     if(symAtRow(r,c,row)===sym) return {idx:c,slip:s};
   }
   return null;
@@ -442,7 +474,7 @@ function decideStop(r,pressIdx){
     }
     // どちらも無理 → ボーナス図柄(7・BAR)を窓に入れず、誤ったボーナスも作らないよう蹴る
     for(let s=0;s<=4;s++){
-      const idx=(pressIdx+s)%N;
+      const idx=(pressIdx-s+N)%N;
       if(!bonusMisfire(r,idx)) return {idx,slip:s,pulled:'none'};
     }
     return {idx:pressIdx,slip:0,pulled:'none'};
@@ -471,7 +503,7 @@ function decideStop(r,pressIdx){
 // ハズレ時：小役・チェリーが揃わない停止位置を0〜4コマで探す
 function spoilStop(r,pressIdx){
   for(let s=0;s<=4;s++){
-    const c=(pressIdx+s)%N;
+    const c=(pressIdx-s+N)%N;
     if(!wouldComplete(r,c)) return {idx:c,slip:s};
   }
   return {idx:pressIdx,slip:0}; // 全部ダメなら素直に止める
@@ -657,6 +689,8 @@ function startGame(){
   if(!pekattaThisGame){ pekaOff(); }
   slipEls.forEach(e=>{e.querySelector('.cm').innerHTML='-';e.classList.remove('max')});
   stopped=[null,null,null];
+  stopFinished=[false,false,false];
+  stopping.fill(null);
   if(bonus){
     internalWin='grape';
     targetRow=0;
@@ -683,6 +717,8 @@ function startGame(){
 stopBtns.forEach((btn,r)=>{
   btn.addEventListener('click',()=>{
     if(!spinning[r])return;
+    const stopTime=performance.now();
+    advanceSpin(r,stopTime);
     spinning[r]=false;
     btn.disabled=true;btn.classList.remove('spinning');
     const pressIdx=currentCenterIndex(r);
@@ -692,8 +728,7 @@ stopBtns.forEach((btn,r)=>{
     const cm=slipEls[r].querySelector('.cm');
     cm.innerHTML=res.slip+'<small>コマ</small>';
     if(res.slip>=4)slipEls[r].classList.add('max');
-    stripEls[r].style.transition='transform .18s cubic-bezier(.2,.8,.3,1)';
-    stripEls[r].style.transform='translateY('+topForCenter(res.idx)+'px)';
+    beginStop(r,res.idx,stopTime);
     updateDir();
     // 告知：第N停止時
     const stoppedCount=stopped.filter(p=>p!==null).length;
@@ -702,7 +737,7 @@ stopBtns.forEach((btn,r)=>{
       if(notice.point==='stop2'&&stoppedCount===2) pekaOn();
       if(notice.point==='stop3'&&stoppedCount===3) pekaOn();
     }
-    if(stopped.every(p=>p!==null))setTimeout(judge,220);
+    // 入賞判定は全リールの停止アニメーション完了後、描画ループで実行。
   });
 });
 
