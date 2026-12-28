@@ -372,7 +372,7 @@ function beginStop(r,stopIndex,now){
 function pullSym(r,pressIdx,sym){
   for(let s=0;s<=4;s++){
     const idx=(pressIdx-s+N)%N;
-    if(REELS[r][idx]===sym) return {idx,slip:s};
+    if(REELS[r][idx]===sym && !koyakuNg(r,idx)) return {idx,slip:s};
   }
   return null;
 }
@@ -383,16 +383,51 @@ function symAtRow(r,c,row){
   return REELS[r][(c+1)%N];
 }
 // 図柄sym を 指定row に乗せられる停止位置を 0〜4コマで探す
-function pullToRow(r,pressIdx,sym,row){
+function pullToRow(r,pressIdx,sym,row,avoidKoyakuNg=false){
   for(let s=0;s<=4;s++){
     const c=(pressIdx-s+N)%N;
-    if(symAtRow(r,c,row)===sym) return {idx:c,slip:s};
+    if(symAtRow(r,c,row)===sym && !(avoidKoyakuNg && koyakuNg(r,c))) return {idx:c,slip:s};
   }
   return null;
 }
 // 全ライン（横3＋斜め2）：各リールが取る row
 const PAYLINES=[[0,0,0],[1,1,1],[2,2,2],[0,1,2],[2,1,0]];
 
+// 左リールを c で止めると窓にチェリーが入るか（窓に入ればチェリー入賞）
+function cherryInWindow(r,c){
+  return r===0 && [0,1,2].some(row=>symAtRow(0,c,row)==='C');
+}
+// 小役を引き込むときに避ける停止位置：ボーナスの誤揃い、またはチェリー以外でチェリーが窓に入る（同時入賞になる）
+function koyakuNg(r,c){
+  return bonusMisfire(r,c) || (internalWin!=='cherry' && cherryInWindow(r,c));
+}
+// リール r を c で止めたあと、左リール（未停止）がどこで押されてもチェリーを窓に入れずに sym を揃えられるか
+function leftCanFollow(r,c,sym){
+  if(r===0 || (stopped[0]!==null&&stopped[0]!==undefined) || internalWin==='cherry') return true;
+  const keep=stopped[r];
+  stopped[r]=c;
+  const lines=liveLines(sym);
+  stopped[r]=keep;
+  return lines.some(ln=>leftRowAlways(sym,ln[0]));
+}
+// 左リールの row に sym を、どの押し位置からでもチェリーを窓に入れずに止められるか（配列だけで決まるので覚えておく）
+const LEFT_ROW_CACHE={};
+function leftRowAlways(sym,row){
+  const key=sym+row;
+  if(!(key in LEFT_ROW_CACHE)){
+    let all=true;
+    for(let p=0;p<N && all;p++){
+      let found=false;
+      for(let s=0;s<=4;s++){
+        const c=(p-s+N)%N;
+        if(symAtRow(0,c,row)===sym && !cherryInWindow(0,c)){found=true;break;}
+      }
+      if(!found) all=false;
+    }
+    LEFT_ROW_CACHE[key]=all;
+  }
+  return LEFT_ROW_CACHE[key];
+}
 // sym揃いについて、まだ生存しているラインを返す
 // （すでに止まったリールすべてで、そのライン上に sym が乗っているライン）
 function liveLines(sym){
@@ -407,10 +442,12 @@ function liveLines(sym){
 // 対象図柄を、生存ラインのどれかに乗せて止める（最小すべりを選ぶ）。乗せられなければnull
 function pullOnLine(r,pressIdx,sym){
   const lines=liveLines(sym);
-  let best=null;
+  let best=null,bestOk=false;
   for(const ln of lines){
-    const p=pullToRow(r,pressIdx,sym,ln[r]);
-    if(p && (best===null||p.slip<best.slip)) best=p;
+    const p=pullToRow(r,pressIdx,sym,ln[r],true);
+    if(!p) continue;
+    const ok=leftCanFollow(r,p.idx,sym);
+    if(best===null || (ok&&!bestOk) || (ok===bestOk && p.slip<best.slip)){best=p;bestOk=ok;}
   }
   return best;
 }
@@ -472,7 +509,11 @@ function decideStop(r,pressIdx){
         if(pk) return {idx:pk.idx,slip:pk.slip,pulled:'koyaku'};
       }
     }
-    // どちらも無理 → ボーナス図柄(7・BAR)を窓に入れず、誤ったボーナスも作らないよう蹴る
+    // どちらも無理 → 誤ったボーナス・成立していないチェリーを作らないよう蹴る
+    for(let s=0;s<=4;s++){
+      const idx=(pressIdx-s+N)%N;
+      if(!koyakuNg(r,idx)) return {idx,slip:s,pulled:'none'};
+    }
     for(let s=0;s<=4;s++){
       const idx=(pressIdx-s+N)%N;
       if(!bonusMisfire(r,idx)) return {idx,slip:s,pulled:'none'};
@@ -506,7 +547,12 @@ function spoilStop(r,pressIdx){
     const c=(pressIdx-s+N)%N;
     if(!wouldComplete(r,c)) return {idx:c,slip:s};
   }
-  return {idx:pressIdx,slip:0}; // 全部ダメなら素直に止める
+  // 全部どこかで入賞してしまう → せめてボーナスの誤揃いだけは避ける
+  for(let s=0;s<=4;s++){
+    const c=(pressIdx-s+N)%N;
+    if(!bonusMisfire(r,c)) return {idx:c,slip:s};
+  }
+  return {idx:pressIdx,slip:0};
 }
 // リールrをindex cで止めたとき、何か入賞が成立してしまうか判定
 function wouldComplete(r,c){
